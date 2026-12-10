@@ -1,46 +1,102 @@
-EViews Add-in Performs General GLS Estimation in Fixed-T Panel Data Models
-Version: 1.0
+EViews Add-in Performs General GLS Estimator (Kiefer-Wooldridge) for Large N, Fixed T Panel Data
+Add-in name: PGLS (run from an Equation)
+Version: 2.0
 Author: Hoang Ba Manh
-Date: 14-Jan-2026
+Date: 10-Dec-2026
 Support: hbmanh9492@gmail.com
 
-Description:
-This add-in implements the General GLS estimation in fixed-T panel data models,
-	as described in Kiefer (1980) and Wooldridge (2002, 2010).
+How to use
+  1. In a PANEL workfile estimate an equation by least squares, by list of variables, e.g.
+         ls n c k w ys                 pooled OLS            -> PGLS
+         ls(cx=r) n c k w ys           random effects        -> REGLS
+         ls(cx=f) n c k w ys           fixed effects         -> FEGLS
+     (no period effects, no GLS weights).  The equation's specification and estimation sample are used.
+  2. In the equation window: Add-ins > PGLS.  The estimator is detected from the equation's options.
 
-Work for:
-- Pooled OLS.
-- Random Effects.
-- Fixed Effects.
+Everything is computed with matrix formulas: no least-squares estimation of EViews is used, so the coefficients
+and the standard errors are exactly those of the Stata command xtgls2.  The result is a table in the layout of an
+equation output with the original variable names, opened in its own window and kept in the workfile as a table object
+named <DEPENDENT VARIABLE>_<ESTIMATOR> (e.g. ROA_PGLS, ROA_REGLS, ROA_FEGLS); an existing table of that name is replaced, and a
+number is appended if a non-table object has that name.  The equation window keeps showing the original estimation.  Every
+temporary object created during the estimation is deleted at the end.  Panels may be balanced or unbalanced.
 
-Covariance structure assumption:
-- System homoskedasiticy, or
-- System heteroskedasticity
+Estimators (formulas of the generalized-formula note)
+  Transformed data  y0_i = T_i y_i,  X0_i = T_i X_i:   pgls, regls: T_i = I;  fegls: Helmert matrix H_i of order T_i
+  (T_i - 1 rows).
+  beta = (sum X0_i' inv(Omega_i) X0_i)^-1 (sum X0_i' inv(Omega_i) y0_i)
+  Var = (sum X0_i' inv(Omega_i) X0_i)^-1   (ordinary)
+  RobVar = c * Var * (sum_c s_c s_c') * Var,  s_c = sum over the panels i of cluster c of X0_i' inv(Omega_i) u_i,  c = C/(C-1)  (C clusters), times
+           (N-1)/(N-k) with the nmk option;  with nmk the ordinary variance is multiplied by N/(N-k).
+  Omega_i = S_i Omega S_i' (balanced: Omega = N^-1 sum u0_i u0_i'); Omega[t,s] = sum_i s_it s_is u_it u_is / N_ts, T = the
+  number of distinct time values.  First step: pooled OLS (pgls), random effects of Swamy and Arora (regls),
+  within (fegls).  fegls: Omega_H ((T-1) x (T-1)) by least squares on E[uu'] = D_i Omega_H D_i'; no constant (a C in
+  the equation is ignored); panels with one observation are dropped.
 
-Requirements:
-- Large-N, small-T panel data.
-- Cross-section effects.
+AR(1) error covariance structure (cov(ar1), checkbox in the dialog; unchecked = unstructured Omega)
+  eps_it = lambda eps_i,t-1 + eta_it, E(eps_i eps_i') = sigma_e^2 Lambda, Lambda[t,s] = lambda^(|t-s|/tdelta), where the distance
+  between two periods is measured on the page calendar (so periods that are missing for every panel count as gaps).
+  The same number lambda is used for all panels; Omega is a function of lambda (and of the variance components):
+    pgls   Omega = sigma_e^2 Lambda;  lambda_AC = sum w_t w_t-1 / sum w_t-1^2 over calendar-adjacent observed pairs of the
+           pooled-OLS residuals;  sigma_e^2 = w'inv(Lambda)w / (N_obs - k*)  (k* = k only with nmk).
+    fegls  Omega_i = sigma_e^2 H_i S_i Lambda S_i' H_i';  lambda_FDBC = 2 lambda_FD + 1, lambda_FD from the first-difference OLS
+           residuals over triples of calendar-consecutive observed periods (Baltagi and Liu); sigma_e^2 from the GLS residuals
+           with d.f. N_obs - N - k*.
+    regls  Omega = sigma_u^2 j j' + sigma_e^2 Lambda;  lambda_FDBC (default) or lambda_BL (Baltagi and Li 1997, from the first-step
+           RE residuals; edit field in the dialog);  panels observed over one run of consecutive periods:
+           Prais-Winsten ANOVA for sigma_e^2 and sigma_u^2; panels with gaps: weighted least squares on the pairwise
+           autocovariances.
+  lambda is re-estimated at every iteration of the iterated GLS.  If the estimated lambda is outside (-1, 1) the estimation stops with
+  "Estimated lambda is outside (-1, 1). Consider using an unstructured error covariance matrix or a dynamic regression model."
+  With AR(1): the ordinary variance is the model-based one (sigma_e^2 included, no N/(N-k) factor: the small-sample d.f. enter the
+  variance parameters instead); the robust variance is unchanged.  The table shows "Error covariance structure: AR(1)" in the header; below the Chi-square (or F-statistic) row
+  it reports Lambda_<estimator> (under the statistic), Sigma_e (under Prob) and, for regls, Sigma_u (under Sigma_e).
 
-Limitations:
-- Not appropriate for large-T and small-N panels.
-
-
-Usage:
-Select the Equation object, then run PGLS from the add-in menu
+Dialog
+  Robust s.e.    checked: cluster-robust variance; unchecked: ordinary variance.
+  Cluster var.   optional variable defining the clusters, numeric or string (blank = the cross-section identifier).
+                 As in xtgls2 it must be constant within panel (each panel in a single cluster), so the panel
+                 identifier is a special case; observations with a missing cluster variable are dropped.  A cluster
+                 variable implies robust standard errors.  The cluster-robust variance uses c = C/(C-1), C = number
+                 of clusters.  The table line reads "Standard errors are clustered by <variable>, with C clusters".
+  nmk            small-sample adjustment (see above).  With nmk the table reports small-sample statistics: t instead
+                 of z, and F = Wald/q instead of the chi-square, with d.f. C - 1 (clusters) for robust standard errors
+                 or N - k (N - N_panels - k with fegls) for ordinary ones (the statistic is shown as F-statistic(q, df), q = number of slope coefficients).
+  Iterated GLS   Omega is re-estimated from the GLS residuals and the GLS step repeated until the relative change of
+                 the coefficients is below the tolerance (default 1e-7) or the maximum number of iterations (default
+                 300) is reached, as in xtgls2.
+  Repair Omega   if a sub-matrix of Omega that is actually used for some panel is not positive definite, the
+                 eigenvalues of the whole Omega below 0.01 x the largest are raised to that floor.
+  Period index   the series that numbers the periods (default @cellid; advanced).
+  Collinear regressors (after the transformation) are dropped with a note instead of stopping.
 
 References:
-- Arellano, M. (1987). Computing robust standard errors for within-groups estimators.
-    Oxford Bulletin of Economics & Statistics, 49(4).
+    Arellano, M. (1987). Computing robust standard errors for within-groups estimators. Oxford Bulletin of Economics & Statistics, 49(4).
 
-- Kiefer, N. M. (1980). Estimation of fixed effect models for time series of
-    cross-sections with arbitrary intertemporal covariance. Journal of econometrics,
-    14(2), 195-202.
+    Arellano, M., and O. Bover. (1995). Another look at the instrumental variable estimation of error-components models. Journal of Econometrics, 68(1), 29-51.
 
-- Wooldridge, J. M. (2002). Econometric analysis of cross section and panel data MIT
-    press. Cambridge, ma, 108(2), 245-254.
+    Baltagi, B. H., and Q. Li. (1991). A transformation that will circumvent the problem of autocorrelation in an error-component model. Journal of Econometrics, 48(3), 385-393.
 
-- Wooldridge, J. M. (2010). Econometric analysis of cross section and panel data. MIT
-    press.
+    Baltagi, B. H., and Q. Li. (1997). Monte Carlo results on pure and pretest estimators of an error component model with autocorrelated disturbances. Annales d'Economie et de Statistique, 48, 69-82.
+
+    Baltagi, B. H., and L. Liu. (2026). Estimation and testing in a fixed effects panel data model with serially correlated error component disturbances. Oxford Bulletin of Economics and Statistics, 88(3), 535-544.
+
+    Baltagi, B. H., and P. X. Wu. (1999). Unequally spaced panel data regressions with AR(1) disturbances. Econometric Theory, 15(6), 814-823.
+
+    Bhargava, A., L. Franzini, and W. Narendranathan. (1982). Serial correlation and the fixed effects model. Review of Economic Studies, 49(4), 533-549.
+
+    Han, C., and P. C. B. Phillips. (2010). GMM estimation for dynamic panels with fixed effects and strong instruments at unity. Econometric Theory, 26(1), 119-151.
+
+    Kiefer, N. M. (1980). Estimation of fixed effect models for time series of cross-sections with arbitrary intertemporal covariance. Journal of econometrics, 14(2), 195-202.
+
+    Korn, E. L., and B. I. Graubard. (1999). Analysis of Health Surveys. Wiley.
+
+    Hoang-Ba, M. (2025). XTGLS2: Stata module to estimate GLS estimator for large N, small T panel data models.https://ideas.repec.org/c/boc/bocode/s459498.html
+
+    Swamy, P. A. V. B., and S. S. Arora. (1972). The exact finite sample properties of the estimators of coefficients in the error components regression models. Econometrica, 40(2), 261-275.
+
+    Wooldridge, J. M. (2002). Econometric analysis of cross section and panel data. The MIT Press.
+
+    Wooldridge, J. M. (2010). Econometric analysis of cross section and panel data (2nd ed.). MIT press.
 
 Disclaimer:
 - This add-in is provided "as is" without any warranty.
